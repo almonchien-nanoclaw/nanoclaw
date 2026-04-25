@@ -1,7 +1,11 @@
+import fs from 'fs';
+import path from 'path';
+
 import { Client, Events, GatewayIntentBits, Message, TextChannel } from 'discord.js';
 
 import { ASSISTANT_NAME, TRIGGER_PATTERN } from '../config.js';
 import { readEnvFile } from '../env.js';
+import { resolveGroupFolderPath } from '../group-folder.js';
 import { logger } from '../logger.js';
 import { registerChannel, ChannelOpts } from './registry.js';
 import {
@@ -10,6 +14,8 @@ import {
   OnInboundMessage,
   RegisteredGroup,
 } from '../types.js';
+
+const IMAGE_CONTAINER_DIR = '/workspace/group/attachments';
 
 export interface DiscordChannelOpts {
   onMessage: OnInboundMessage;
@@ -86,20 +92,72 @@ export class DiscordChannel implements Channel {
         }
       }
 
-      // Handle attachments — store placeholders so the agent knows something was sent
+      // Handle attachments — for images, download into the group folder so the
+      // agent's Read tool can view them; otherwise leave a text placeholder.
       if (message.attachments.size > 0) {
-        const attachmentDescriptions = [...message.attachments.values()].map((att) => {
-          const contentType = att.contentType || '';
-          if (contentType.startsWith('image/')) {
-            return `[Image: ${att.name || 'image'}]`;
-          } else if (contentType.startsWith('video/')) {
-            return `[Video: ${att.name || 'video'}]`;
-          } else if (contentType.startsWith('audio/')) {
-            return `[Audio: ${att.name || 'audio'}]`;
-          } else {
-            return `[File: ${att.name || 'file'}]`;
+        const groupForDownload = this.opts.registeredGroups()[chatJid];
+        let attachmentHostDir: string | null = null;
+        if (groupForDownload) {
+          try {
+            attachmentHostDir = path.join(
+              resolveGroupFolderPath(groupForDownload.folder),
+              'attachments',
+            );
+            fs.mkdirSync(attachmentHostDir, { recursive: true });
+          } catch (err) {
+            logger.warn(
+              { err: (err as Error).message, chatJid },
+              'Failed to prepare attachment directory',
+            );
           }
-        });
+        }
+
+        const attachmentDescriptions: string[] = [];
+        for (const att of message.attachments.values()) {
+          const contentType = att.contentType || '';
+          const isImage = contentType.startsWith('image/');
+          const isVideo = contentType.startsWith('video/');
+          const isAudio = contentType.startsWith('audio/');
+          const fallbackName = isImage
+            ? 'image'
+            : isVideo
+              ? 'video'
+              : isAudio
+                ? 'audio'
+                : 'file';
+          const baseName = att.name || fallbackName;
+
+          if (isImage && attachmentHostDir) {
+            const safeName = baseName.replace(/[^a-zA-Z0-9._-]/g, '_');
+            const fileName = `${msgId}-${safeName}`;
+            const filePath = path.join(attachmentHostDir, fileName);
+            try {
+              const res = await fetch(att.url);
+              if (!res.ok) throw new Error(`HTTP ${res.status}`);
+              const buf = Buffer.from(await res.arrayBuffer());
+              fs.writeFileSync(filePath, buf);
+              attachmentDescriptions.push(
+                `[Image attached at ${IMAGE_CONTAINER_DIR}/${fileName} — use the Read tool to view it]`,
+              );
+              logger.info(
+                { chatJid, file: fileName, bytes: buf.length },
+                'Discord image downloaded',
+              );
+              continue;
+            } catch (err) {
+              logger.warn(
+                { err: (err as Error).message, name: baseName, chatJid },
+                'Discord image download failed',
+              );
+            }
+          }
+
+          if (isImage) attachmentDescriptions.push(`[Image: ${baseName}]`);
+          else if (isVideo) attachmentDescriptions.push(`[Video: ${baseName}]`);
+          else if (isAudio) attachmentDescriptions.push(`[Audio: ${baseName}]`);
+          else attachmentDescriptions.push(`[File: ${baseName}]`);
+        }
+
         if (content) {
           content = `${content}\n${attachmentDescriptions.join('\n')}`;
         } else {
