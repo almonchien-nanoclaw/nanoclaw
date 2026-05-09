@@ -22,9 +22,17 @@ RUN apt-get update && apt-get install -y \
     libcups2 \
     libdrm2 \
     libxshmfence1 \
+    python3 \
+    python3-pip \
+    python3-venv \
     curl \
     git \
     && rm -rf /var/lib/apt/lists/*
+
+COPY shioaji-mcp/ /app/shioaji-mcp/
+RUN python3 -m venv /app/shioaji-mcp/venv \
+    && /app/shioaji-mcp/venv/bin/pip install --no-cache-dir -r /app/shioaji-mcp/requirements.txt \
+    || echo "WARNING: shioaji install failed — MCP will only work in mock mode"
 
 # Set Chromium path for agent-browser
 ENV AGENT_BROWSER_EXECUTABLE_PATH=/usr/bin/chromium
