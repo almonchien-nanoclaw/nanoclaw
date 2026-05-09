@@ -469,6 +469,7 @@ async function runQuery(
         'Skill',
         'NotebookEdit',
         'mcp__nanoclaw__*',
+        ...(process.env.SHIOAJI_ENABLED === '1' ? ['mcp__shioaji__*'] : []),
       ],
       env: sdkEnv,
       permissionMode: 'bypassPermissions',
@@ -484,6 +485,20 @@ async function runQuery(
             NANOCLAW_IS_MAIN: containerInput.isMain ? '1' : '0',
           },
         },
+        ...(process.env.SHIOAJI_ENABLED === '1'
+          ? {
+              shioaji: {
+                command: '/app/shioaji-mcp/venv/bin/python',
+                args: ['/app/shioaji-mcp/server.py'],
+                env: {
+                  SHIOAJI_API_KEY: process.env.SHIOAJI_API_KEY ?? '',
+                  SHIOAJI_SECRET_KEY: process.env.SHIOAJI_SECRET_KEY ?? '',
+                  SHIOAJI_MOCK: process.env.SHIOAJI_MOCK ?? '1',
+                  SHIOAJI_SIMULATION: process.env.SHIOAJI_SIMULATION ?? '1',
+                },
+              },
+            }
+          : {}),
       },
       hooks: {
         PreCompact: [
